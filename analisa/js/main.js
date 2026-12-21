@@ -55,8 +55,13 @@
     crop: null,            // {x, y, w, h, source}
     drawMode: false,
     dragOrig: null,
-    calib: { pts: [{ y: null, price: '' }, { y: null, price: '' }], active: 0 }
+    calib: newCalib(),
+    ocr: null             // hasil OCR.readAxis
   };
+
+  function newCalib() {
+    return { pts: [{ y: null, price: '' }, { y: null, price: '' }], active: 0, auto: false };
+  }
 
   /* ---------- Elemen ---------- */
   function $(id) { return document.getElementById(id); }
@@ -68,7 +73,7 @@
     canvas: $('viewCanvas'), hint: $('viewerHint'),
     ctlCrop: $('ctlCrop'), ctlCalib: $('ctlCalib'), ctlSettings: $('ctlSettings'),
     cropInfo: $('cropInfo'), cropDraw: $('cropDraw'),
-    calibMsg: $('calibMsg'), calibCheck: $('calibCheck'),
+    calibMsg: $('calibMsg'), calibCheck: $('calibCheck'), calibAuto: $('calibAuto'),
     ptY: [$('pt0y'), $('pt1y')], ptPrice: [$('pt0price'), $('pt1price')],
     pairIn: $('pairIn'), tfIn: $('tfIn'), chartThemeIn: $('chartThemeIn'), colorModeIn: $('colorModeIn'),
     colorRow: $('colorRow'), upColorIn: $('upColorIn'), downColorIn: $('downColorIn'),
@@ -143,7 +148,7 @@
       h = state.drawMode ? 'Seret untuk lukis kotak baru' : 'Seret penjuru atau tepi kotak';
     } else if (state.step === 3) {
       var a = state.calib.active;
-      h = 'Ketik untuk letak P' + (a + 1);
+      h = state.calib.auto ? 'Harga dibaca automatik. Semak, atau seret garisan.' : 'Ketik untuk letak P' + (a + 1);
     }
     el.hint.textContent = h;
   }
@@ -192,12 +197,15 @@
     state.src = cv;
     state.W = W; state.H = H;
     state.imageData = cx.getImageData(0, 0, W, H);
-    state.calib = { pts: [{ y: null, price: '' }, { y: null, price: '' }], active: 0 };
+    state.calib = newCalib();
     el.ptPrice[0].value = '';
     el.ptPrice[1].value = '';
+    state.ocr = runOCR();
+    applyAutoCalib();
 
     var lc = settings.lastCrop;
-    if (lc && lc.W === W && lc.H === H) {
+    var paneFound = state.ocr && state.ocr.axis;
+    if (!paneFound && lc && lc.W === W && lc.H === H) {
       state.crop = C.clampRect({ x: lc.fx * W, y: lc.fy * H, w: lc.fw * W, h: lc.fh * H }, W, H);
       state.crop.source = 'terakhir';
     } else {
@@ -211,10 +219,71 @@
   }
 
   function suggestCrop() {
+    // Garisan paksi dijumpai: guna seluruh panel carta di sebelah kirinya
+    // (atas dan bawah ikut panjang garisan paksi, elak garisan sempadan).
+    var ax = state.ocr && state.ocr.axis;
+    if (ax && ax.x > state.W * 0.4 && ax.bottom - ax.top > state.H * 0.3) {
+      var inset = 4;
+      var pane = C.clampRect({ x: 2, y: ax.top + inset, w: ax.x - 3 - 2 - 2, h: ax.bottom - ax.top - 2 * inset }, state.W, state.H);
+      pane.source = 'panel';
+      return pane;
+    }
     var r = C.suggestChartArea(state.imageData);
     var out = C.clampRect(r, state.W, state.H);
     out.source = r.source;
     return out;
+  }
+
+  /* ---------- Bacaan harga automatik (OCR paksi) ---------- */
+  var templates = null;
+
+  function getTemplates() {
+    if (templates) return templates;
+    templates = AC.OCR.decodeTemplates(AC.DigitTemplates || []);
+    try {
+      templates = templates.concat(AC.OCR.buildFontTemplates(document));
+    } catch (e) { /* fon peranti tidak tersedia: guna templat terbenam sahaja */ }
+    return templates;
+  }
+
+  function runOCR() {
+    try {
+      var t0 = performance.now();
+      var r = AC.OCR.readAxis(state.imageData, getTemplates());
+      r.ms = Math.round(performance.now() - t0);
+      return r;
+    } catch (e) {
+      return { ok: false, reason: 'Ralat semasa membaca paksi.', labels: [], inliers: [] };
+    }
+  }
+
+  function applyAutoCalib() {
+    var o = state.ocr;
+    if (!o || !o.ok) return false;
+    var a = o.inliers[0], b = o.inliers[o.inliers.length - 1];
+    state.calib.pts = [{ y: a.y, price: a.text }, { y: b.y, price: b.text }];
+    state.calib.active = 0;
+    state.calib.auto = true;
+    el.ptPrice[0].value = a.text;
+    el.ptPrice[1].value = b.text;
+    return true;
+  }
+
+  function updateAutoNote() {
+    var o = state.ocr, n = el.calibAuto;
+    n.hidden = !o;
+    if (!o) return;
+    if (o.ok && state.calib.auto) {
+      n.className = 'auto-note';
+      n.textContent = 'Harga dibaca automatik daripada paksi: ' + o.inliers.length + ' daripada ' +
+        o.fit.total + ' label sepadan. Titik hijau pada paksi menunjukkan label yang dibaca. Semak dahulu, kemudian tekan Seterusnya.';
+    } else if (o.ok) {
+      n.className = 'auto-note';
+      n.textContent = 'Kalibrasi telah diubah secara manual. Tekan "Baca paksi semula" untuk kembali kepada bacaan automatik.';
+    } else {
+      n.className = 'auto-note fail';
+      n.textContent = (o.reason || 'Paksi tidak dapat dibaca.') + ' Sila tanda P1 dan P2 secara manual.';
+    }
   }
 
   el.fileInput.addEventListener('change', function () {
@@ -462,7 +531,7 @@
     saveSettings();
   }
 
-  var SOURCE_LABEL = { auto: 'cadangan auto', lalai: 'kedudukan lalai', terakhir: 'sama seperti kali lepas', manual: 'dilaras', penuh: 'seluruh gambar' };
+  var SOURCE_LABEL = { panel: 'panel carta dikesan daripada garisan paksi', auto: 'cadangan auto', lalai: 'kedudukan lalai', terakhir: 'sama seperti kali lepas', manual: 'dilaras', penuh: 'seluruh gambar' };
 
   function updateCropInfo() {
     if (!state.crop) return;
@@ -527,6 +596,7 @@
       updateCalibUI(false);
     },
     dragMove: function (t, ip) {
+      state.calib.auto = false;
       state.calib.pts[t.i].y = round1(clamp(ip.y, 0, state.H - 1));
       updateCalibUI(false);
     },
@@ -534,6 +604,7 @@
     tap: function (ip) {
       if (ip.x < 0 || ip.y < 0 || ip.x > state.W || ip.y > state.H) return;
       var a = state.calib.active;
+      state.calib.auto = false;
       state.calib.pts[a].y = round1(clamp(ip.y, 0, state.H - 1));
       var other = 1 - a;
       if (state.calib.pts[other].y === null) state.calib.active = other;
@@ -541,11 +612,28 @@
     },
     overlay: function (ctx, v) {
       drawCropFrame(ctx, v, 0, false);
+      drawOcrDots(ctx);
       var res = currentCalib();
       if (res.ok) drawCheckTicks(ctx, v, res.map);
       drawCalibLines(ctx, v, true);
     }
   };
+
+  /* Titik hijau di sebelah kiri setiap label paksi yang dibaca dan dipersetujui. */
+  function drawOcrDots(ctx) {
+    var o = state.ocr;
+    if (!o || !o.ok) return;
+    o.inliers.forEach(function (L) {
+      var p = viewer.toScreen({ x: L.box.x0, y: L.y });
+      ctx.beginPath();
+      ctx.arc(p.x - 6, p.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#16a34a';
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+    });
+  }
 
   function drawCalibLines(ctx, v, interactive) {
     var left = Math.max(0, viewer.toScreen({ x: 0, y: 0 }).x);
@@ -636,9 +724,26 @@
       el.calibMsg.className = 'msg' + (showErrors ? ' err' : '');
       el.calibCheck.textContent = '';
     }
+    updateAutoNote();
     updateHint();
     viewer.render();
   }
+
+  $('calibAutoBtn').addEventListener('click', function () {
+    if (!state.ocr) state.ocr = runOCR();
+    if (!applyAutoCalib()) {
+      state.ocr = runOCR();
+      applyAutoCalib();
+    }
+    updateCalibUI(false);
+  });
+
+  $('calibClear').addEventListener('click', function () {
+    state.calib = newCalib();
+    el.ptPrice[0].value = '';
+    el.ptPrice[1].value = '';
+    updateCalibUI(false);
+  });
 
   el.ctlCalib.addEventListener('click', function (e) {
     var b = e.target.closest ? e.target.closest('[data-select]') : null;
@@ -650,6 +755,7 @@
   el.ptPrice.forEach(function (inp, i) {
     inp.addEventListener('input', function () {
       state.calib.pts[i].price = inp.value;
+      state.calib.auto = false;
       updateCalibUI(false);
     });
     inp.addEventListener('focus', function () {
@@ -738,6 +844,9 @@
       ['P2', 'y ' + Math.round(pts[1].y) + ' = ' + C.formatPrice(C.parsePrice(pts[1].price), dec)],
       ['Julat harga', C.formatPrice(bot, dec) + ' hingga ' + C.formatPrice(top, dec)],
       ['1 piksel', '≈ ' + Math.abs(map.perPixel).toPrecision(3)],
+      ['Kalibrasi', state.calib.auto
+        ? 'Automatik (' + state.ocr.inliers.length + ' label paksi, ' + state.ocr.ms + ' ms)'
+        : 'Manual'],
       ['Tema carta', THEME_NAME[settings.chartTheme]],
       ['Warna candle', settings.colorMode === 'manual' ? 'Naik ' + settings.upColor + ', turun ' + settings.downColor : 'Kesan automatik'],
       ['Masa', Math.round(performance.now() - t0) + ' ms']

@@ -241,6 +241,13 @@ input[type="text"], select {
 input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 input.bad { border-color: var(--danger); }
 
+.auto-note {
+  margin: 12px 0 0; padding: 10px 12px; border-radius: 10px;
+  background: var(--surface-2); border-left: 3px solid var(--accent);
+  font-size: .88rem;
+}
+.auto-note.fail { border-left-color: var(--warn); }
+
 /* ---------- Settings ---------- */
 .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); }

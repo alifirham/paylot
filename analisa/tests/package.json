@@ -1,0 +1,12 @@
+{
+  "name": "analisa-chart-tests",
+  "private": true,
+  "description": "Ujian untuk Analisa Chart. Tidak diperlukan oleh website.",
+  "scripts": {
+    "test": "node ocr.test.js",
+    "templates": "node make-templates.js"
+  },
+  "devDependencies": {
+    "pngjs": "^7.0.0"
+  }
+}

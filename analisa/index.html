@@ -89,7 +89,11 @@
         <!-- Langkah 3 -->
         <div id="ctlCalib" class="ctl" hidden>
           <h2>Kalibrasi harga</h2>
-          <p class="help">Ketik pada dua paras harga yang anda tahu nilainya, contohnya dua garisan grid yang ada label pada paksi kanan. Pilih paras yang <b>berjauhan</b> supaya lebih tepat. Kemudian taip harga bagi setiap satu. Garisan boleh diseret untuk dilaras.</p>
+          <p class="help">Harga dibaca sendiri daripada paksi bila boleh. Kalau tidak, ketik pada dua paras harga yang anda tahu nilainya, contohnya dua garisan grid yang ada label pada paksi kanan. Pilih paras yang <b>berjauhan</b> supaya lebih tepat. Kemudian taip harga bagi setiap satu. Garisan boleh diseret untuk dilaras.</p>
+          <div class="row gap wrap">
+            <button type="button" class="btn" id="calibAutoBtn">Baca paksi semula</button>
+            <button type="button" class="btn ghost" id="calibClear">Kosongkan</button>
+          </div>
 
           <div class="calib-pt" data-pt="0">
             <button type="button" class="chip p1" data-select="0">P1</button>
@@ -101,6 +105,7 @@
             <span class="pt-y" id="pt1y">Belum ditanda</span>
             <input type="text" inputmode="decimal" autocomplete="off" class="price-in" id="pt1price" placeholder="Harga P2" aria-label="Harga P2">
           </div>
+          <p class="auto-note" id="calibAuto" hidden></p>
           <p class="msg" id="calibMsg" role="status" aria-live="polite"></p>
           <p class="info" id="calibCheck"></p>
           <div class="nav">
@@ -174,6 +179,8 @@
 
   <script src="js/viewer.js"></script>
   <script src="js/calibrate.js"></script>
+  <script src="js/digits.js"></script>
+  <script src="js/ocr.js"></script>
   <script src="js/detect.js"></script>
   <script src="js/analyze.js"></script>
   <script src="js/draw.js"></script>
