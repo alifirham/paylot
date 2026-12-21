@@ -22,7 +22,8 @@
     downColor: '#ef5350',
     pair: 'XAUUSD',
     tf: 'H1',
-    lastCrop: null          // {W, H, fx, fy, fw, fh}
+    lastCrop: null,         // {W, H, fx, fy, fw, fh}
+    debug: false            // mod debug: kotak di sekeliling candle
   };
 
   function loadSettings() {
@@ -79,7 +80,8 @@
     colorRow: $('colorRow'), upColorIn: $('upColorIn'), downColorIn: $('downColorIn'),
     settingsMsg: $('settingsMsg'),
     resultCanvas: $('resultCanvas'), resultText: $('resultText'),
-    themeBtn: $('themeBtn'), themeLabel: $('themeLabel')
+    themeBtn: $('themeBtn'), themeLabel: $('themeLabel'),
+    debugIn: $('debugIn')
   };
 
   var viewer = new AC.Viewer(el.canvas);
@@ -821,51 +823,129 @@
   });
 
   /* ---------- Hasil (Fasa 1: ringkasan input sahaja) ---------- */
-  var THEME_NAME = { auto: 'Kesan automatik', light: 'Cerah', dark: 'Gelap' };
 
   function runAnalysis(map) {
     var r = state.crop;
     var t0 = performance.now();
+    var det = AC.Detect.detectCandles(state.imageData, r, {
+      map: map,
+      colorMode: settings.colorMode,
+      upColor: settings.upColor,
+      downColor: settings.downColor,
+      theme: settings.chartTheme
+    });
+    det.ms = Math.round(performance.now() - t0);
+    state.det = det;
+    state.map = map;
+    renderResult();
+    setStep(5);
+  }
 
+  function renderResult() {
+    var det = state.det, map = state.map, r = state.crop;
     var rc = el.resultCanvas;
     rc.width = r.w; rc.height = r.h;
     var cx = rc.getContext('2d');
     cx.drawImage(state.src, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    el.debugIn.checked = !!settings.debug;
+    if (settings.debug && det.ok) AC.Draw.drawDebug(cx, det, { x: r.x, y: r.y });
 
     var dec = C.decimalsFor(Math.abs(map.perPixel));
-    var top = map.priceAt(r.y), bot = map.priceAt(r.y + r.h);
-    var pts = state.calib.pts;
-    var rows = [
-      ['Pasangan', settings.pair || '-'],
-      ['Timeframe', settings.tf],
-      ['Saiz gambar', state.W + ' × ' + state.H + ' px'],
-      ['Kawasan carta', r.w + ' × ' + r.h + ' px di (' + r.x + ', ' + r.y + ')'],
-      ['P1', 'y ' + Math.round(pts[0].y) + ' = ' + C.formatPrice(C.parsePrice(pts[0].price), dec)],
-      ['P2', 'y ' + Math.round(pts[1].y) + ' = ' + C.formatPrice(C.parsePrice(pts[1].price), dec)],
-      ['Julat harga', C.formatPrice(bot, dec) + ' hingga ' + C.formatPrice(top, dec)],
-      ['1 piksel', '≈ ' + Math.abs(map.perPixel).toPrecision(3)],
-      ['Kalibrasi', state.calib.auto
-        ? 'Automatik (' + state.ocr.inliers.length + ' label paksi, ' + state.ocr.ms + ' ms)'
-        : 'Manual'],
-      ['Tema carta', THEME_NAME[settings.chartTheme]],
-      ['Warna candle', settings.colorMode === 'manual' ? 'Naik ' + settings.upColor + ', turun ' + settings.downColor : 'Kesan automatik'],
-      ['Masa', Math.round(performance.now() - t0) + ' ms']
-    ];
+    var box = el.resultText;
+    box.innerHTML = '';
 
+    if (!det.ok) {
+      box.appendChild(para('msg err', det.reason || 'Candle tidak dapat dikesan.'));
+      box.appendChild(para('info', 'Cuba laraskan kawasan carta, atau pilih warna candle secara manual dalam Tetapan.'));
+      return;
+    }
+
+    var nUp = det.candles.filter(function (c) { return c.arah === 'naik'; }).length;
+    var rows = [
+      ['Pasangan', (settings.pair || '-') + ' · ' + settings.tf],
+      ['Candle dikesan', det.candles.length + ' (naik ' + nUp + ', turun ' + (det.candles.length - nUp) + ')'],
+      ['Warna candle', null],
+      ['Tema dikesan', det.theme === 'dark' ? 'Gelap' : 'Cerah'],
+      ['Saiz candle', 'lebar ' + det.width + ' px, jarak ' + det.pitch + ' px'],
+      ['Kalibrasi', state.calib.auto
+        ? 'Automatik (' + state.ocr.inliers.length + ' label paksi)'
+        : 'Manual'],
+      ['Masa', det.ms + ' ms']
+    ];
     var dl = document.createElement('dl');
     rows.forEach(function (row) {
       var dt = document.createElement('dt'); dt.textContent = row[0];
-      var dd = document.createElement('dd'); dd.textContent = row[1];
+      var dd = document.createElement('dd');
+      if (row[1] === null) {
+        dd.appendChild(swatch(det.colors.up, 'naik'));
+        if (det.colors.down) dd.appendChild(swatch(det.colors.down, 'turun'));
+        dd.appendChild(document.createTextNode(settings.colorMode === 'manual' ? ' (manual)' : ' (automatik)'));
+      } else {
+        dd.textContent = row[1];
+      }
       dl.appendChild(dt); dl.appendChild(dd);
     });
-    var note = document.createElement('p');
-    note.className = 'info';
-    note.textContent = 'Fasa 1: input diterima. Pengesanan candle dan analisis akan ditambah dalam fasa seterusnya.';
-    el.resultText.innerHTML = '';
-    el.resultText.appendChild(dl);
-    el.resultText.appendChild(note);
-    setStep(5);
+    box.appendChild(dl);
+
+    det.warnings.forEach(function (w) { box.appendChild(para('msg warn', w)); });
+
+    // Jadual candle terkini
+    var h3 = document.createElement('h3');
+    h3.textContent = 'Candle terkini';
+    box.appendChild(h3);
+    box.appendChild(para('info', 'Bandingkan candle terakhir dengan nilai OHLC di penjuru atas carta MT5 / TradingView.'));
+    var tbl = document.createElement('table');
+    tbl.className = 'ohlc';
+    var head = document.createElement('tr');
+    ['#', 'Open', 'High', 'Low', 'Close', ''].forEach(function (t) {
+      var th = document.createElement('th'); th.textContent = t; head.appendChild(th);
+    });
+    tbl.appendChild(head);
+    var n = det.candles.length;
+    for (var i = n - 1; i >= Math.max(0, n - 12); i--) {
+      var c = det.candles[i];
+      var tr = document.createElement('tr');
+      [String(i + 1), c.open, c.high, c.low, c.close].forEach(function (v, j) {
+        var td = document.createElement('td');
+        td.textContent = j === 0 ? v : C.formatPrice(v, dec);
+        tr.appendChild(td);
+      });
+      var td = document.createElement('td');
+      td.className = c.arah === 'naik' ? 'up' : 'down';
+      td.textContent = c.arah === 'naik' ? '▲' : '▼';
+      tr.appendChild(td);
+      tbl.appendChild(tr);
+    }
+    var wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    wrap.appendChild(tbl);
+    box.appendChild(wrap);
+
+    box.appendChild(para('info', 'Fasa 2: candle dikesan. Analisis struktur pasaran akan ditambah dalam Fasa 3.'));
   }
+
+  function para(cls, text) {
+    var p = document.createElement('p');
+    p.className = cls;
+    p.textContent = text;
+    return p;
+  }
+
+  function swatch(hex, label) {
+    var s = document.createElement('span');
+    s.className = 'sw';
+    var i = document.createElement('i');
+    i.style.background = hex;
+    s.appendChild(i);
+    s.appendChild(document.createTextNode(label + ' ' + hex));
+    return s;
+  }
+
+  el.debugIn.addEventListener('change', function () {
+    settings.debug = el.debugIn.checked;
+    saveSettings();
+    if (state.det) renderResult();
+  });
 
   $('newImageBtn').addEventListener('click', function () { setStep(1); });
 
@@ -890,4 +970,5 @@
   // Untuk ujian automatik / konsol
   AC._state = state;
   AC._viewer = viewer;
+  AC._settings = settings;
 })();

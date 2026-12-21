@@ -3,7 +3,7 @@
   "private": true,
   "description": "Ujian untuk Analisa Chart. Tidak diperlukan oleh website.",
   "scripts": {
-    "test": "node ocr.test.js",
+    "test": "node ocr.test.js && node detect.test.js",
     "templates": "node make-templates.js"
   },
   "devDependencies": {
